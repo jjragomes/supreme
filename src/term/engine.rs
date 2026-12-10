@@ -1,7 +1,9 @@
 //! One running shell: Alacritty's terminal state plus the PTY thread.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 use alacritty_terminal::event::{Event as AEvent, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
@@ -14,17 +16,27 @@ use eframe::egui;
 
 use super::shell::Launch;
 
+/// How soon a terminal that isn't on screen wakes the UI: often enough for its
+/// sidebar row, without redrawing the window for every line it prints.
+const HIDDEN_WAKE: Duration = Duration::from_millis(500);
+
 /// Forwards terminal events to the UI thread and wakes it up.
 #[derive(Clone)]
 pub struct Proxy {
     tx: mpsc::Sender<AEvent>,
     ctx: egui::Context,
+    /// The session is on screen: wake the UI at once.
+    shown: Arc<AtomicBool>,
 }
 
 impl EventListener for Proxy {
     fn send_event(&self, event: AEvent) {
         let _ = self.tx.send(event);
-        self.ctx.request_repaint();
+        if self.shown.load(Ordering::Relaxed) {
+            self.ctx.request_repaint();
+        } else {
+            self.ctx.request_repaint_after(HIDDEN_WAKE);
+        }
     }
 }
 
@@ -44,6 +56,7 @@ pub struct Engine {
     rx: mpsc::Receiver<AEvent>,
     size: WindowSize,
     exit_code: Option<i32>,
+    shown: Arc<AtomicBool>,
     /// The shell has ended; the last screen stays readable.
     pub exited: bool,
 }
@@ -59,13 +72,21 @@ impl Engine {
         let size = WindowSize { num_lines: 24, num_cols: 80, cell_width: 8, cell_height: 16 };
         let pty = tty::new(&options, size, id)?;
         let (tx, rx) = mpsc::channel();
-        let proxy = Proxy { tx, ctx: ctx.clone() };
+        let shown = Arc::new(AtomicBool::new(true));
+        let proxy = Proxy { tx, ctx: ctx.clone(), shown: shown.clone() };
         let term = Term::new(term::Config::default(), &TermSize::new(80, 24), proxy.clone());
         let term = Arc::new(FairMutex::new(term));
         let event_loop = EventLoop::new(term.clone(), proxy, pty, true, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
-        Ok(Self { term, notifier, rx, size, exit_code: None, exited: false })
+        #[cfg(windows)]
+        super::job::adopt_children();
+        Ok(Self { term, notifier, rx, size, exit_code: None, shown, exited: false })
+    }
+
+    /// Whether the session is on screen, which decides how fast output wakes the UI.
+    pub fn set_shown(&self, shown: bool) {
+        self.shown.store(shown, Ordering::Relaxed);
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {

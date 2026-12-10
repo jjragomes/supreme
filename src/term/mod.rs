@@ -6,6 +6,8 @@
 //! started from `egui_term` 0.1 (MIT, Ilia Shvyrialkin).
 
 pub mod engine;
+#[cfg(windows)]
+mod job;
 pub mod keys;
 pub mod shell;
 pub mod view;
@@ -137,6 +139,7 @@ impl Session {
     /// Returns text to put on the clipboard, if a program copied some.
     pub fn poll(&mut self, theme: &view::Theme, shown: bool) -> Option<String> {
         let engine = self.engine.as_mut()?;
+        engine.set_shown(shown);
         let mut copy = None;
         for event in engine.poll(&|i| theme.rgb(i)) {
             match event {

@@ -131,7 +131,8 @@ there is a "go to file").
 - Picking a row fills the editor area with that terminal, always at full size.
   The file tabs stay visible with none selected. Picking a file or a tab brings
   the editor back.
-- Sessions keep running while hidden.
+- Sessions keep running while hidden. Output in a hidden session updates its
+  row at most twice a second, so busy hidden terminals cost almost no CPU.
 
 ### Row marks
 
@@ -314,6 +315,10 @@ Terminals use the theme's background, text, caret and selection colours.
     with `integration = true`. With other shells, rows only show new output and
     the shell's own exit.
   - A program still running in a terminal when Supreme quits is stopped with it.
+    On Windows this holds even when Supreme is killed (Task Manager, a crash):
+    each terminal's shell and console host end with it. Programs that leave the
+    terminal on purpose keep running: a tmux server (and everything in its
+    panes), or a Windows app started from the shell.
   - There is no font fallback: Chinese, Japanese, Korean and emoji show as
     boxes. Box drawing, arrows and accents are fine.
   - Bold text draws in the normal weight.
