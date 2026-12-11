@@ -24,6 +24,8 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 const WINDOW_TITLE: &str = "Sup?!";
+/// The release's name, shown in Help → About and by `--version`.
+pub const CODENAME: &str = "The life is a chicken";
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
 const USAGE: &str = "\
@@ -49,7 +51,7 @@ fn main() -> eframe::Result {
                 return Ok(());
             }
             Some("-v" | "--version") => {
-                println!("supreme {}", env!("CARGO_PKG_VERSION"));
+                println!("supreme {} \"{CODENAME}\"", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             Some(s) if s.starts_with('-') && s.len() > 1 => {
