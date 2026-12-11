@@ -146,6 +146,8 @@ enum Dialog {
     LastRun { crash: Option<PathBuf>, found: Option<recovery::Found> },
     /// Confirms a replace across the files a folder search found.
     ReplaceInFolder { files: Vec<PathBuf>, matches: usize, truncated: bool },
+    /// Help → About: version and release name.
+    About,
 }
 
 pub struct Supreme {
@@ -1380,6 +1382,7 @@ impl Supreme {
             },
             Command::ReloadConfig => self.reload(ctx, true),
             Command::ShowProblems => self.dialog = Some(Dialog::Problems),
+            Command::ShowAbout => self.dialog = Some(Dialog::About),
             Command::NewFile => self.apply(ctx, Action::NewFile),
             Command::AddFolder => self.apply(ctx, Action::OpenFolder),
             Command::AddFolderTyped => self.apply(ctx, Action::TypeFolder),
@@ -1490,6 +1493,7 @@ impl Supreme {
         items.push(Item::new("Preferences: Terminal (terminal.toml)", "", Command::OpenConfig(config::TERMINAL)));
         items.push(Item::new("Preferences: Format (format.toml)", "", Command::OpenConfig(format::FILE)));
         items.push(Item::new("Preferences: Open Config Folder", "", Command::OpenConfigFolder));
+        items.push(Item::new("Help: About Supreme", "", Command::ShowAbout));
         items.push(Item::new("Preferences: Reload Config", "", Command::ReloadConfig));
         if !self.syntaxes.problems.is_empty() {
             let n = self.syntaxes.problems.len();
@@ -1747,6 +1751,12 @@ impl Supreme {
                         }
                         if !self.syntaxes.problems.is_empty() && ui.button("Config Problems…").clicked() {
                             actions.push(Action::Run(Command::ShowProblems));
+                            ui.close_menu();
+                        }
+                    });
+                    ui.menu_button("Help", |ui| {
+                        if ui.button("About Supreme").clicked() {
+                            actions.push(Action::Run(Command::ShowAbout));
                             ui.close_menu();
                         }
                     });
@@ -2531,6 +2541,23 @@ impl Supreme {
                     Some(false) => {}
                     None if modal.should_close() => {}
                     None => next = Some(Dialog::QuitTerminals),
+                }
+            }
+
+            Dialog::About => {
+                let mut done = false;
+                let modal = egui::Modal::new("about".into()).show(ctx, |ui| {
+                    ui.set_min_width(260.0);
+                    ui.vertical_centered(|ui| {
+                        ui.heading("Supreme");
+                        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                        ui.label(RichText::new(format!("\u{201c}{}\u{201d}", crate::CODENAME)).italics().color(ACCENT));
+                        ui.add_space(8.0);
+                        done = ui.button("OK").clicked();
+                    });
+                });
+                if !done && !modal.should_close() {
+                    next = Some(Dialog::About);
                 }
             }
 

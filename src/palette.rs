@@ -14,6 +14,7 @@ pub enum Command {
     OpenConfigFolder,
     ReloadConfig,
     ShowProblems,
+    ShowAbout,
     NewFile,
     AddFolder,
     AddFolderTyped,

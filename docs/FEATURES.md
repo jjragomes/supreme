@@ -230,6 +230,9 @@ there is a "go to file").
 - Type `set syntax php`, or just `php`, to force a language, like Sublime.
 - Type `term` for the terminal commands: new terminal, show, rename, restart
   and close.
+- **Help → About Supreme** (palette: `about`) shows the version and the
+  release's name, currently "The life is a chicken". `supreme --version`
+  prints both too.
 
 ## Terminals
 
