@@ -32,6 +32,7 @@ pub fn base() -> Vec<Box<dyn Pass>> {
     vec![
         Box::new(LineEndings),
         Box::new(BraceLines),
+        Box::new(ValueLines),
         Box::new(StatementLines),
         Box::new(Spacing(Rules::Punctuation)),
         Box::new(Spacing(Rules::Braces)),
@@ -233,6 +234,45 @@ fn one_line_header(toks: &[Tok], p: usize, line: &[usize]) -> bool {
     match before {
         None => true,
         Some(b) => line[b] < line[p] && (toks[b].punct(";") || toks[b].punct("{") || toks[b].punct("}") || toks[b].kind == Kind::Comment),
+    }
+}
+
+// ---- 2b. Value lines (data) -----------------------------------------------
+
+/// Lays data out one value per line (languages with `expand`, like JSON):
+/// a non-empty `{` or `[` ends its line, its closer starts one, and each
+/// `,` inside them ends one. Empty `{}` and `[]` stay as they are, and a
+/// comment at the end of a line stays there.
+struct ValueLines;
+
+impl Pass for ValueLines {
+    fn enabled(&self, ctx: &Ctx) -> bool {
+        ctx.lang.tokens && ctx.lang.expand && ctx.style.split_blocks
+    }
+    fn apply(&self, text: &str, ctx: &Ctx) -> String {
+        let toks = tokens::tokenize(text, ctx.lang);
+        let mut breaks = vec![Break::default(); toks.len()];
+        // Whether each open `{`/`[` holds anything (and so is laid out).
+        let mut open: Vec<bool> = Vec::new();
+        let next_code = |k: usize| toks.iter().skip(k + 1).find(|t| t.is_code());
+        // Something other than a comment follows on this line.
+        let more_on_line = |k: usize| next_on_line(&toks, k).is_some_and(|n| toks[n].kind != Kind::Comment);
+        for (k, t) in toks.iter().enumerate() {
+            if t.punct("{") || t.punct("[") {
+                let full = next_code(k).is_some_and(|n| !n.closer());
+                open.push(full);
+                if full && more_on_line(k) {
+                    breaks[k].after = true;
+                }
+            } else if t.punct("}") || t.punct("]") {
+                if open.pop().unwrap_or(false) && prev_on_line(&toks, k).is_some() {
+                    breaks[k].before = true;
+                }
+            } else if t.punct(",") && open.last().copied().unwrap_or(false) && more_on_line(k) && !next_code(k).is_some_and(Tok::closer) {
+                breaks[k].after = true;
+            }
+        }
+        emit(&toks, &breaks)
     }
 }
 

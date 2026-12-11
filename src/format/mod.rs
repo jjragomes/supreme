@@ -530,7 +530,7 @@ fn indent_unit(text: &str, lang: &Lang, style: &Style) -> (String, usize) {
     }
     let size = style.indent_size.unwrap_or_else(|| {
         let widths = lines().filter(|l| !l.starts_with('\t')).map(|l| l.len() - l.trim_start_matches(' ').len());
-        passes::detect_unit(widths, 4)
+        passes::detect_unit(widths, lang.defaults.indent_size.unwrap_or(4))
     });
     (" ".repeat(size.clamp(1, 16)), tab_width)
 }
@@ -633,6 +633,54 @@ mod tests {
         assert_eq!(indent_unit("a {\n  b\n}\n", &lang, &style).0, "  ");
         assert_eq!(indent_unit("a {\n\tb\n}\n", &lang, &style).0, "\t");
         assert_eq!(indent_unit("a\n", &lang::for_syntax("Go"), &Style::for_lang(&lang::for_syntax("Go"))).0, "\t");
+    }
+
+    #[test]
+    fn one_line_json_is_laid_out() {
+        let lang = lang::for_syntax("JSON");
+        let style = Style::for_lang(&lang);
+        let text = r#"{"user":{"id":10482,"active":true,"roles":["admin","editor"],"prefs":{"theme":"dark","language":null},"tags":[],"meta":{},"orders":[{"id":"ORD-901","items":["Keyboard","USB-C Cable"]},{"id":"ORD-902","items":["Mousepad"]}]}}"#;
+        let want = r#"{
+  "user": {
+    "id": 10482,
+    "active": true,
+    "roles": [
+      "admin",
+      "editor"
+    ],
+    "prefs": {
+      "theme": "dark",
+      "language": null
+    },
+    "tags": [],
+    "meta": {},
+    "orders": [
+      {
+        "id": "ORD-901",
+        "items": [
+          "Keyboard",
+          "USB-C Cable"
+        ]
+      },
+      {
+        "id": "ORD-902",
+        "items": [
+          "Mousepad"
+        ]
+      }
+    ]
+  }
+}
+"#;
+        let out = base_format(text, &lang, &style, false).unwrap();
+        assert_eq!(out, want);
+        // Formatting again changes nothing, and a file indented with 4 keeps 4.
+        assert_eq!(base_format(&out, &lang, &style, false).unwrap(), want);
+        let four = "{\n    \"a\": [1,2]\n}\n";
+        assert_eq!(base_format(four, &lang, &style, false).unwrap(), "{\n    \"a\": [\n        1,\n        2\n    ]\n}\n");
+        // Commas and brackets inside strings are text.
+        let s = "{\"a\":\"x, {y} [z]\"}";
+        assert_eq!(base_format(s, &lang, &style, false).unwrap(), "{\n  \"a\": \"x, {y} [z]\"\n}\n");
     }
 
     #[cfg(unix)]
