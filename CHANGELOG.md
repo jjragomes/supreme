@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/reisraff/supreme/compare/v0.2.0...v0.3.0) (2026-12-11)
+
+
+### Features
+
+* add Help → About with the version and release name ([b505c21](https://github.com/reisraff/supreme/commit/b505c21765983e42cf8e663e1e7a1fcf95c4cdc2))
+* lay out JSON one value per line when formatting ([db2299a](https://github.com/reisraff/supreme/commit/db2299a3de0be22dd8923fea80727cacdaa1f5a9))
+
 ## [0.2.0](https://github.com/reisraff/supreme/compare/v0.1.0...v0.2.0) (2026-12-11)
 
 
