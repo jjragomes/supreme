@@ -156,6 +156,7 @@ They run in this order:
 |---|------|--------------|
 | 1 | Line endings | With `eol` set, every line ends the same (the tab then saves with it) |
 | 2 | Brace lines | What follows `{` goes on a new line, `}` on its own line; `{` on its statement's line or the next (`brace_style`). `{ x }` on one line stays |
+| 2b | Value lines | JSON only: one value per line. A non-empty `{` or `[` ends its line, each `,` too, and `}` `]` go on their own line, so a one-line JSON comes out fully laid out. `{}` and `[]` stay (off with `split_blocks = false`) |
 | 3 | Statement lines | `a(); b();` becomes two lines; `for (;;)` and Go's `for i := 0; i < n; i++ {` stay |
 | 4 | Punctuation spacing | No space before `,` `;` `:`, one after; none inside `( )` `[ ]`, one inside `{ }` (`space_in_parens`, `space_in_braces`) |
 | 5 | Brace spacing | `if (x) {`; `print (x)` becomes `print(x)` |
@@ -171,7 +172,8 @@ Kotlin, Swift, Dart, Scala, CSS/SCSS/Less, JSON and Python (no braces there).
 Other languages get passes 8 to 10.
 
 Indentation keeps what the file already uses (tabs, or 2 or 4 spaces) unless
-`indent` and `indent_size` say otherwise. Go and Makefiles use tabs.
+`indent` and `indent_size` say otherwise. Go and Makefiles use tabs. A file
+with no indentation yet uses 4 spaces, JSON 2.
 
 **Settings** come from `format.toml` (**Preferences → Format**), later
 winning: `[default]`, the language's own defaults, `[language.Go]`, the first

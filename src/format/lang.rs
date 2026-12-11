@@ -41,6 +41,10 @@ pub struct Lang {
     pub braces: bool,
     /// `;` ends statements, so splitting `a(); b();` is safe.
     pub statements: bool,
+    /// Data, not code (JSON): every value goes on its own line. A non-empty
+    /// `{` or `[` ends its line, its closer starts one, and so does each `,`
+    /// between them.
+    pub expand: bool,
     /// Lines starting with `#` are preprocessor lines, left as they are (C).
     pub preprocessor: bool,
     /// `:` gets no space before and one after (`key: value`). Off where `:`
@@ -78,6 +82,8 @@ pub struct Defaults {
     pub brace_keep: bool,
     pub space_in_braces: Option<bool>,
     pub reindent: Option<bool>,
+    /// Spaces per level when the file shows none (one-line JSON).
+    pub indent_size: Option<usize>,
 }
 
 const C_COMMENTS: &[(&str, &str)] = &[("/*", "*/")];
@@ -153,6 +159,7 @@ fn c_like(name: &'static str) -> Lang {
         word_chars: &[],
         braces: true,
         statements: true,
+        expand: false,
         preprocessor: false,
         colon: false,
         spaced: C_SPACED,
@@ -311,7 +318,8 @@ pub fn for_syntax(name: &str) -> Lang {
         "JSON" => Lang {
             colon: true,
             statements: false,
-            defaults: Defaults { space_in_braces: Some(false), ..Defaults::default() },
+            expand: true,
+            defaults: Defaults { space_in_braces: Some(false), indent_size: Some(2), ..Defaults::default() },
             spaced: &[],
             either: &["-"],
             prefix: &[],
