@@ -9,6 +9,7 @@ see the [README](../README.md).
 - [Find and replace](#find-and-replace)
 - [Multiple cursors](#multiple-cursors)
 - [Saving](#saving)
+- [Formatting](#formatting)
 - [Syntax highlighting and languages](#syntax-highlighting-and-languages)
 - [Command palette](#command-palette)
 - [Terminals](#terminals)
@@ -132,6 +133,77 @@ without saving to drop its change.
 - **Crash log:** if Supreme crashes, the error and where it happened go to
   `crash.log` in the config folder, and the next start says so with a button to
   open it. Please attach it to an issue.
+
+## Formatting
+
+Type "format" in the palette (Ctrl+P):
+
+- **Format: Format File** (Alt+Shift+F) formats the whole tab.
+- **Format: Format Selection** formats the lines the selection touches; with
+  no selection, the current line. Its indentation stays relative to the first
+  line, and the rest of the file is untouched.
+
+Both show what will run (`base rules`, `rustfmt`, `base rules + ruff`). The
+result goes in as one edit: one Ctrl+Z undoes it. If you type while a format
+runs, its result is dropped.
+
+**The base rules** are Supreme's own formatter. They work without any tool and
+only move whitespace and line breaks, never anything else: Supreme checks this
+before using the result. Strings, comments and regexes are never touched.
+They run in this order:
+
+| # | Pass | What it does |
+|---|------|--------------|
+| 1 | Line endings | With `eol` set, every line ends the same (the tab then saves with it) |
+| 2 | Brace lines | What follows `{` goes on a new line, `}` on its own line; `{` on its statement's line or the next (`brace_style`). `{ x }` on one line stays |
+| 3 | Statement lines | `a(); b();` becomes two lines; `for (;;)` and Go's `for i := 0; i < n; i++ {` stay |
+| 4 | Punctuation spacing | No space before `,` `;` `:`, one after; none inside `( )` `[ ]`, one inside `{ }` (`space_in_parens`, `space_in_braces`) |
+| 5 | Brace spacing | `if (x) {`; `print (x)` becomes `print(x)` |
+| 6 | Operator spacing | One space around `=` `==` `+` `&&` `=>`…; none after a unary `-` `!` `&`, none around `.` and `::`. Operators that mean two things (`*` for pointers in C, `<` for generics) are left as written |
+| 7 | Re-indent | Each line's depth from the brackets, `case` lines, and lines that carry on the one before (`.then(…)`, a line after `=`); Python keeps its levels and only changes the indent style |
+| 8 | Trailing whitespace | Removed, except inside strings and Markdown's two-space line break |
+| 9 | Blank lines | At most `max_blank_lines` in a row; none right after `{` or before `}` |
+| 10 | Final newline | Exactly one at the end (not in Format Selection) |
+
+Passes 2 to 7 need to know the language's strings, comments and operators.
+They run for Rust, C, C++, C#, Java, Groovy, JavaScript, TypeScript, Go, PHP,
+Kotlin, Swift, Dart, Scala, CSS/SCSS/Less, JSON and Python (no braces there).
+Other languages get passes 8 to 10.
+
+Indentation keeps what the file already uses (tabs, or 2 or 4 spaces) unless
+`indent` and `indent_size` say otherwise. Go and Makefiles use tabs.
+
+**Settings** come from `format.toml` (**Preferences → Format**), later
+winning: `[default]`, the language's own defaults, `[language.Go]`, the first
+matching `[[file]]` pattern, then the project's `.editorconfig` files
+(`indent_style`, `indent_size`, `tab_width`, `end_of_line`,
+`trim_trailing_whitespace`, `insert_final_newline`; turn them off with
+`editorconfig = false`). `format = false` turns formatting off, for example for
+`**/*.min.js`.
+
+**Plugins** are external formatters: a command that reads the file on stdin and
+prints the result, run in the file's folder so the project's own config
+applies. `mode = "replace"` runs it instead of the base rules, `mode = "on top"`
+after them:
+
+```toml
+[language.Rust]
+plugin = { command = "rustfmt --emit stdout --edition 2021", mode = "replace" }
+
+[language.Python]
+plugins = [{ command = "ruff check --select I --fix --stdin-filename {file} -", mode = "on top" }]
+```
+
+`{file}` is the file's path; `{line_start}` and `{line_end}` give Format
+Selection's lines to a tool that can format part of a file. A tool without
+them formats whole files only, so Format Selection uses the base rules there.
+A plugin that isn't installed is skipped with a message (the base rules run
+instead of a missing replacing one); one that fails or takes over 10 s leaves
+the text as it was. Files under `\\wsl.localhost\` run the command inside
+that WSL distro.
+
+**Format on save:** `format_on_save = true` formats before Ctrl+S writes. If
+the format fails, the file is saved as typed and the status bar says why.
 
 ## Syntax highlighting and languages
 
@@ -291,6 +363,7 @@ too, without those marks.
 | Ctrl+F | Find |
 | Ctrl+Shift+F | Find and replace |
 | F3 / Shift+F3 | Find next / previous |
+| Alt+Shift+F | Format the file (palette: Format Selection for the selected lines) |
 | Ctrl+D | Select the word, then add the next occurrence |
 | Ctrl+Alt+Up / Ctrl+Alt+Down | Add a cursor above / below |
 | Esc | Back to one cursor; closes the find bar |
@@ -323,6 +396,7 @@ status bar (click it for the list), and the rest still applies.
 | `languages.toml` | `[extensions]` (`h = "C++"`) and `[files]` patterns (`"Jenkinsfile" = "Groovy"`) that beat the built-in choice |
 | `detect.toml` | Your own rules for guessing a language from text; can add to, replace or turn off the built-in ones |
 | `terminal.toml` | The program new terminals run (`shell`), its `args`, and whether bash/zsh gets Supreme's hooks (`integration`) |
+| `format.toml` | How Format File and Format Selection lay out code, per language or file pattern, and external formatters (see [Formatting](#formatting)) |
 | `syntaxes/` | Extra `.sublime-syntax` grammars, e.g. copied from a Sublime package |
 | `state.toml` | Written by Supreme: font size, the languages you set by hand per file, the terminal sessions, and the open files and folders |
 | `recovery/`, `crash.log` | Written by Supreme: copies of unsaved tabs (see [Saving](#saving)) and the crash log |
@@ -363,6 +437,9 @@ Terminals use the theme's background, text, caret and selection colours.
   key: about 60 ms at 0.5 MB and 200 ms at 1 MB. Files over 1 MB open
   read-only (Edit Anyway lifts it); files over 2 MB are shown without colours.
 - Background colours of individual scopes aren't shown.
+- Formatting: the base rules don't wrap long lines, align assignments or reorder
+  imports; use a plugin for that. With several cursors, Format Selection uses
+  the main selection.
 - Chinese, Japanese, Korean and emoji come from a system font: Microsoft YaHei,
   Yu Gothic, Malgun Gothic and Segoe UI Emoji on Windows; PingFang, Hiragino
   and Apple SD Gothic Neo on macOS; Noto Sans CJK, WenQuanYi or Droid Sans

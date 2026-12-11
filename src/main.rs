@@ -11,6 +11,7 @@ mod fileio;
 mod find;
 mod findbar;
 mod fonts;
+mod format;
 mod highlight;
 mod ipc;
 mod palette;

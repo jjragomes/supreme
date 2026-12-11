@@ -23,6 +23,8 @@ pub enum Command {
     SaveAsTyped,
     SaveAll,
     ConvertUtf8,
+    FormatFile,
+    FormatSelection,
     CloseTab,
     Quit,
     Find,

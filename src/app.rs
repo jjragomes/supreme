@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -12,6 +13,7 @@ use crate::document::Document;
 use crate::editing;
 use crate::find;
 use crate::findbar::{BarAction, FindBar};
+use crate::format;
 use crate::highlight::{self, Syntaxes};
 use crate::palette::{Command, Item, Palette};
 use crate::pick;
@@ -57,6 +59,7 @@ const SC_REPLACE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::F);
 const SC_FIND_NEXT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F3);
 const SC_FIND_PREV: KeyboardShortcut = KeyboardShortcut::new(Modifiers::SHIFT, Key::F3);
+const SC_FORMAT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::ALT.plus(Modifiers::SHIFT), Key::F);
 const SC_SELECT_NEXT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
 const SC_CURSOR_UP: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::ArrowUp);
@@ -184,6 +187,20 @@ pub struct Supreme {
     next_disk_check: Instant,
     /// Copies of unsaved buffers, for after a crash.
     recovery: Recovery,
+    /// format.toml, shared with the format threads.
+    format: Arc<format::Config>,
+    /// A format running in the background.
+    formatting: Option<Formatting>,
+}
+
+/// A format on its thread, and what to do with its answer.
+struct Formatting {
+    doc_id: u64,
+    /// The text it started from: if the tab changed since, the result is dropped.
+    hash: u64,
+    rx: Receiver<Result<format::Outcome, String>>,
+    /// Format on save: save once the format is in (or failed).
+    then_save: bool,
 }
 
 impl Supreme {
@@ -226,6 +243,8 @@ impl Supreme {
             title: String::new(),
             focused: true,
             next_disk_check: Instant::now(),
+            format: Arc::new(format::Config::default()),
+            formatting: None,
         };
         app.font_size = app.state.font_size.unwrap_or(FONT_SIZE).clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
         // Ctrl+= / Ctrl+- change the editor font, not the whole UI.
@@ -233,6 +252,7 @@ impl Supreme {
         cc.egui_ctx.set_fonts(crate::fonts::definitions());
         app.apply_visuals(&cc.egui_ctx);
         app.load_term_settings();
+        app.load_format();
         for saved in app.state.terminals.clone() {
             let id = app.take_id();
             app.terms.push(Session::new(id, saved.folder, saved.name));
@@ -367,6 +387,12 @@ impl Supreme {
         }
     }
 
+    fn load_format(&mut self) {
+        let config = format::Config::load(&self.config_dir);
+        self.syntaxes.problems.extend(config.problems.iter().cloned());
+        self.format = Arc::new(config);
+    }
+
     fn report_problems(&mut self) {
         let problems = &self.syntaxes.problems;
         if let Some(first) = problems.first() {
@@ -382,6 +408,7 @@ impl Supreme {
     fn reload(&mut self, ctx: &egui::Context, announce: bool) {
         self.syntaxes = Syntaxes::load(Some(&self.config_dir));
         self.load_term_settings();
+        self.load_format();
         self.watch = config::Watch::new(&self.config_dir, self.syntaxes.extra_files.clone());
         for doc in &mut self.docs {
             doc.language = self.syntaxes.detect(doc.path.as_deref(), &doc.text, doc.forced.as_deref());
@@ -573,6 +600,100 @@ impl Supreme {
     }
 
     /// The answer of a system file dialog, once it's closed.
+    /// Starts Format File (or Format Selection) on the active tab, on a thread.
+    fn start_format(&mut self, ctx: &egui::Context, selection: bool, then_save: bool) {
+        let Some(i) = self.active.filter(|_| self.shown_term.is_none()) else { return };
+        if self.formatting.is_some() {
+            self.info("A format is already running");
+            return;
+        }
+        if self.docs[i].read_only {
+            self.error("This large file is read-only; choose Edit Anyway to format it");
+            return;
+        }
+        let lines = selection.then(|| self.selected_lines(ctx, i));
+        let doc = &self.docs[i];
+        let request = format::Request {
+            text: doc.text.clone(),
+            path: doc.path.clone(),
+            language: doc.language.name.clone(),
+            lines,
+            config: self.format.clone(),
+        };
+        self.formatting = Some(Formatting { doc_id: doc.id, hash: doc.text_hash(), rx: format::start(request), then_save });
+        self.info(if selection { "Formatting the selection…" } else { "Formatting…" });
+        ctx.request_repaint_after(Duration::from_millis(20));
+    }
+
+    /// The whole lines the selection covers (0-based, end excluded); a
+    /// selection ending at the start of a line leaves that line out.
+    fn selected_lines(&self, ctx: &egui::Context, index: usize) -> (usize, usize) {
+        let sel = self.selection(ctx, index);
+        let text = &self.docs[index].text;
+        let map = CharMap::new(text);
+        let (start, end) = (map.byte(sel.start()), map.byte(sel.end()));
+        let first = text[..start].matches('\n').count();
+        let last = text[..end].matches('\n').count();
+        let ends_at_line_start = end > start && text[..end].ends_with('\n');
+        (first, if ends_at_line_start { last } else { last + 1 })
+    }
+
+    fn poll_format(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.formatting else { return };
+        let result = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(30));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err("The format stopped unexpectedly".into()),
+        };
+        let Some(job) = self.formatting.take() else { return };
+        let Some(i) = self.docs.iter().position(|d| d.id == job.doc_id) else { return };
+        let outcome = match result {
+            Ok(out) if self.docs[i].text_hash() != job.hash => Err(format!("Not formatted: the text changed while formatting ({})", out.summary.trim_start_matches("with "))),
+            other => other,
+        };
+        match outcome {
+            Ok(out) => {
+                let doc = &mut self.docs[i];
+                let eol_changed = out.eol.is_some_and(|e| e != doc.eol);
+                if out.text == doc.text && !eol_changed {
+                    self.info(format!("Already formatted {}", out.summary));
+                } else {
+                    // Keep the cursor on its line, and its column where it can.
+                    let (line, column) = (doc.line.max(1) - 1, doc.column.max(1) - 1);
+                    let start: usize = out.text.split_inclusive('\n').take(line).map(str::len).sum();
+                    let row = out.text[start.min(out.text.len())..].split('\n').next().unwrap_or("");
+                    let col_bytes: usize = row.chars().take(column).map(char::len_utf8).sum();
+                    let caret = CharMap::new(&out.text).char((start + col_bytes).min(out.text.len()));
+                    doc.text = out.text;
+                    if let Some(e) = out.eol {
+                        doc.eol = e;
+                    }
+                    if eol_changed {
+                        doc.mark_unsaved();
+                    }
+                    doc.multi = None;
+                    doc.select = Some(Sel::caret(caret));
+                    text_edited(doc);
+                    self.info(format!("Formatted {}", out.summary));
+                }
+                if job.then_save {
+                    self.save(i, false);
+                }
+            }
+            Err(e) => {
+                if job.then_save {
+                    self.save(i, false);
+                    self.error(format!("Saved without formatting: {e}"));
+                } else {
+                    self.error(e);
+                }
+            }
+        }
+    }
+
     fn poll_pick(&mut self, ctx: &egui::Context) {
         if let Some((kind, what)) = self.pending_pick.take() {
             self.start_pick(ctx, kind, what);
@@ -759,7 +880,17 @@ impl Supreme {
             Action::Activate(i) => self.activate(i),
             Action::Save => {
                 if let Some(i) = self.active {
-                    self.save(i, false);
+                    let doc = &self.docs[i];
+                    let on_save = doc.path.is_some()
+                        && !doc.read_only
+                        && self.formatting.is_none()
+                        && self.shown_term.is_none()
+                        && self.format.format_on_save(doc.path.as_deref(), &doc.language.name);
+                    if on_save {
+                        self.start_format(ctx, false, true);
+                    } else {
+                        self.save(i, false);
+                    }
                 }
             }
             Action::SaveAs => {
@@ -1266,6 +1397,8 @@ impl Supreme {
                 }
             }
             Command::SaveAs => self.apply(ctx, Action::SaveAs),
+            Command::FormatFile => self.start_format(ctx, false, false),
+            Command::FormatSelection => self.start_format(ctx, true, false),
             Command::CloseTab => {
                 if let Some(i) = self.active {
                     self.close(i);
@@ -1333,6 +1466,9 @@ impl Supreme {
                 items.push(Item::new("File: Convert to UTF-8", format!("now {}", doc.encoding.label()), Command::ConvertUtf8));
             }
             items.push(Item::new("File: Close Tab", shortcut(&SC_CLOSE), Command::CloseTab));
+            let how = self.format.describe(doc.path.as_deref(), &doc.language.name);
+            items.push(Item::new("Format: Format File", format!("{how} · {}", shortcut(&SC_FORMAT)), Command::FormatFile));
+            items.push(Item::new("Format: Format Selection", how, Command::FormatSelection));
             items.push(Item::new("Find: Find…", shortcut(&SC_FIND), Command::Find));
             items.push(Item::new("Find: Find and Replace…", shortcut(&SC_REPLACE), Command::Replace));
             items.push(Item::new("Find: Find Next", shortcut(&SC_FIND_NEXT), Command::FindNext));
@@ -1352,6 +1488,7 @@ impl Supreme {
         items.push(Item::new("Preferences: Languages (languages.toml)", "", Command::OpenConfig(config::LANGUAGES)));
         items.push(Item::new("Preferences: Detect Rules (detect.toml)", "", Command::OpenConfig(config::DETECT)));
         items.push(Item::new("Preferences: Terminal (terminal.toml)", "", Command::OpenConfig(config::TERMINAL)));
+        items.push(Item::new("Preferences: Format (format.toml)", "", Command::OpenConfig(format::FILE)));
         items.push(Item::new("Preferences: Open Config Folder", "", Command::OpenConfigFolder));
         items.push(Item::new("Preferences: Reload Config", "", Command::ReloadConfig));
         if !self.syntaxes.problems.is_empty() {
@@ -1437,6 +1574,11 @@ impl Supreme {
                 actions.push(Action::Zoom(0));
             }
             if self.active.is_some() {
+                if i.consume_shortcut(&SC_FORMAT) {
+                    actions.push(Action::Run(Command::FormatFile));
+                    // Alt+Shift+F may also arrive as typed text ("F").
+                    i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+                }
                 if i.consume_shortcut(&SC_SELECT_NEXT) {
                     actions.push(Action::SelectNext);
                 }
@@ -1593,6 +1735,7 @@ impl Supreme {
                             ("Languages (languages.toml)", Action::Run(Command::OpenConfig(config::LANGUAGES))),
                             ("Detect Rules (detect.toml)", Action::Run(Command::OpenConfig(config::DETECT))),
                             ("Terminal (terminal.toml)", Action::Run(Command::OpenConfig(config::TERMINAL))),
+                            ("Format (format.toml)", Action::Run(Command::OpenConfig(format::FILE))),
                             ("Open Config Folder", Action::Run(Command::OpenConfigFolder)),
                             ("Reload Config", Action::Run(Command::ReloadConfig)),
                         ];
@@ -2686,6 +2829,7 @@ impl eframe::App for Supreme {
         }
 
         self.poll_pick(ctx);
+        self.poll_format(ctx);
 
         if self.watch.changed() {
             self.reload(ctx, false);

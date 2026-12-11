@@ -72,6 +72,7 @@ fn template(name: &str) -> &'static str {
         LANGUAGES => LANGUAGES_TEMPLATE,
         DETECT => DETECT_TEMPLATE,
         TERMINAL => crate::term::shell::TEMPLATE,
+        crate::format::FILE => crate::format::TEMPLATE,
         _ => "",
     }
 }
@@ -232,7 +233,7 @@ impl Watch {
     }
 
     fn snapshot(&self) -> Vec<(PathBuf, Option<SystemTime>)> {
-        let mut paths: Vec<PathBuf> = [THEME, LANGUAGES, DETECT, TERMINAL].iter().map(|n| self.dir.join(n)).collect();
+        let mut paths: Vec<PathBuf> = [THEME, LANGUAGES, DETECT, TERMINAL, crate::format::FILE].iter().map(|n| self.dir.join(n)).collect();
         paths.push(self.dir.join(SYNTAXES));
         if let Ok(entries) = fs::read_dir(self.dir.join(SYNTAXES)) {
             let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
